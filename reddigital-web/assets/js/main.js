@@ -33,7 +33,20 @@
   if (calc) {
     var num = function (id) { var v = parseFloat($(id).value); return isFinite(v) && v > 0 ? v : 0; };
     var fmt = function (n) { return Math.round(n).toLocaleString("es-HN"); };
-    var costoMes = 0, contando = false;
+    var costoMes = 0, contando = false, tocada = false;
+    var calcCta = $("#calc-cta"), calcWa = $("#calc-wa");
+    var WA = "https://wa.me/50495296930?text=";
+    // Resumen del cálculo con los números de la persona, para el botón, el formulario y WhatsApp.
+    var resumen = function () {
+      var personas = num("#c-personas");
+      return "una tarea de " + fmt(num("#c-min")) + " min, " + fmt(num("#c-veces")) + " veces por semana, " +
+        fmt(personas) + (personas === 1 ? " persona" : " personas") + ": unos L " + fmt(costoMes * 12) + " al año";
+    };
+    var cifraEnBotones = function () {
+      if (!tocada || costoMes <= 0) return;
+      if (calcCta) calcCta.textContent = "Hablemos de esos L " + fmt(costoMes * 12) + " al año";
+      if (calcWa) calcWa.href = WA + encodeURIComponent("Hola Roberto, usé la calculadora: " + resumen() + ". Quiero agendar 30 minutos.");
+    };
     var update = function () {
       contando = false;
       var minutos = num("#c-min"), veces = num("#c-veces"), personas = num("#c-personas");
@@ -45,8 +58,14 @@
       $("#r-horas").textContent = fmt(horasMes);
       $("#r-mes").textContent = "L " + fmt(costoMes);
       $("#r-anio").textContent = "L " + fmt(costoMes * 12);
+      cifraEnBotones();
     };
-    calc.addEventListener("input", update);
+    calc.addEventListener("input", function () { tocada = true; update(); });
+    // Al ir al formulario desde la calculadora, el mensaje empieza con el cálculo (si está vacío).
+    if (calcCta) calcCta.addEventListener("click", function () {
+      var msj = $("#f-mensaje");
+      if (tocada && costoMes > 0 && msj && !msj.value.trim()) msj.value = "Calculé " + resumen() + ". ";
+    });
     calc.addEventListener("submit", function (e) { e.preventDefault(); });
     update();
 
@@ -105,6 +124,26 @@
       }
       vigia.observe(el);
     });
+  }
+
+  /* ---------- Barra fija en celular: aparece después del hero, se esconde en contacto y en el pie ---------- */
+  var barra = $("#barra-movil"), heroSec = $(".hero"), contactoSec = $("#contacto"), pie = $(".site-footer");
+  if (barra && heroSec && "IntersectionObserver" in window) {
+    var vistos = { hero: true, contacto: false, pie: false };
+    var avisoCookies = $("#cookie-banner");
+    var pintarBarra = function () {
+      var mostrar = !vistos.hero && !vistos.contacto && !vistos.pie && !(avisoCookies && !avisoCookies.hidden);
+      barra.classList.toggle("visible", mostrar);
+    };
+    var vigiaBarra = new IntersectionObserver(function (entradas) {
+      entradas.forEach(function (e) {
+        var k = e.target === heroSec ? "hero" : e.target === contactoSec ? "contacto" : "pie";
+        vistos[k] = e.isIntersecting;
+      });
+      pintarBarra();
+    });
+    [heroSec, contactoSec, pie].forEach(function (el) { if (el) vigiaBarra.observe(el); });
+    window.rdPintarBarra = pintarBarra; // el aviso de cookies la vuelve a pintar al cerrarse
   }
 
   /* ---------- Formulario de contacto: validación + antispam ---------- */
@@ -234,12 +273,13 @@
         var v = b.getAttribute("data-cookie");
         guardar(v);
         banner.hidden = true;
+        if (window.rdPintarBarra) window.rdPintarBarra();
         if (v === "aceptar") cargarGA();
         else if (gaCargado) { gtag("consent", "update", { analytics_storage: "denied" }); }
       });
     });
     $$("[data-cookie-settings]").forEach(function (b) {
-      b.addEventListener("click", function () { banner.hidden = false; var f = $("button", banner); if (f) f.focus(); });
+      b.addEventListener("click", function () { banner.hidden = false; if (window.rdPintarBarra) window.rdPintarBarra(); var f = $("button", banner); if (f) f.focus(); });
     });
   }
 

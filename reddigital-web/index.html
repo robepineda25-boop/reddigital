@@ -75,8 +75,9 @@
       <p class="hero-sub">Ordenamos los procesos de su empresa, medimos cuánto le cuestan y después los automatizamos con inteligencia artificial, junto a su equipo.</p>
       <div class="hero-actions">
         <a class="btn btn-cta" href="#contacto">Agende 30 minutos sin costo</a>
-        <a class="btn btn-ghost" href="#calculadora">¿Cuánto le cuesta una tarea repetida?</a>
+        <a class="btn btn-ghost" href="https://wa.me/50495296930?text=Hola%20Roberto%2C%20quiero%20agendar%2030%20minutos" rel="noopener" target="_blank">Escribir por WhatsApp</a>
       </div>
+      <a class="hero-link" href="#calculadora">¿Cuánto le cuesta una tarea repetida? Calcúlelo</a>
     </div>
   </div>
 </section>
@@ -140,7 +141,8 @@
         <p><strong>Costo al mes</strong> = horas al mes × costo real por hora. <strong>Costo al año</strong> = costo al mes × 12.</p>
         <p>Es una estimación con los datos que usted ingresa; los porcentajes de aportes son aproximados. En la auditoría no estimamos: medimos los tiempos reales de su equipo con métodos de estudio del trabajo de la ingeniería industrial.</p>
       </details>
-      <a class="btn btn-cta" href="#contacto">Agende 30 minutos sin costo</a>
+      <a class="btn btn-cta" id="calc-cta" href="#contacto">Agende 30 minutos sin costo</a>
+      <a class="calc-wa" id="calc-wa" href="https://wa.me/50495296930?text=Hola%20Roberto%2C%20quiero%20agendar%2030%20minutos" rel="noopener" target="_blank">O envíe su cálculo por WhatsApp</a>
     </form>
   </div>
 </section>
@@ -191,7 +193,8 @@
     <div class="contact-intro">
       <h2 id="contacto-title" class="m0">Empecemos con una conversación de 30 minutos, sin costo.</h2>
       <p>Revisamos su caso y le digo con franqueza si podemos ayudarle. Le respondo en un día hábil, de lunes a viernes de 9:00 a. m. a 5:00 p. m.</p>
-      <p>¿Prefiere escribir directo? <a href="https://wa.me/50495296930?text=Hola%20Roberto%2C%20quiero%20agendar%2030%20minutos" rel="noopener" target="_blank">WhatsApp +504 9529-6930</a></p>
+      <p>¿Prefiere escribir directo?</p>
+      <a class="btn btn-ghost btn-wa" href="https://wa.me/50495296930?text=Hola%20Roberto%2C%20quiero%20agendar%2030%20minutos" rel="noopener" target="_blank">WhatsApp +504 9529-6930</a>
     </div>
 
     <form class="contact-form" id="form-contacto" name="contacto" method="POST" action="/gracias.html" data-netlify="true" netlify-honeypot="bot-field" novalidate>
@@ -236,6 +239,11 @@
 </section>
 
 </main>
+
+<div class="barra-movil" id="barra-movil">
+  <a class="btn btn-cta" href="#contacto">Agendar 30 min</a>
+  <a class="btn btn-ghost" href="https://wa.me/50495296930?text=Hola%20Roberto%2C%20quiero%20agendar%2030%20minutos" rel="noopener" target="_blank">WhatsApp</a>
+</div>
 
 <footer class="site-footer">
   <div class="wrap">
