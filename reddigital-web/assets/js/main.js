@@ -19,12 +19,17 @@
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
       toggle.setAttribute("aria-label", open ? "Cerrar menú" : "Abrir menú");
     });
-    $$("a", menu).forEach(function (a) {
-      a.addEventListener("click", function () {
-        menu.classList.remove("open");
-        toggle.setAttribute("aria-expanded", "false");
-        toggle.setAttribute("aria-label", "Abrir menú");
-      });
+    var cerrarMenu = function () {
+      menu.classList.remove("open");
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-label", "Abrir menú");
+    };
+    $$("a", menu).forEach(function (a) { a.addEventListener("click", cerrarMenu); });
+    // Escape cierra el menú y devuelve el foco al botón que lo abrió.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !menu.classList.contains("open")) return;
+      cerrarMenu();
+      toggle.focus();
     });
   }
 
@@ -199,6 +204,13 @@
       $(campos[k][0]).addEventListener("blur", function () { validar(k); });
     });
     var consent = $("#f-consent"), eConsent = $("#e-consent"), status = $("#form-status");
+    var enviar = $('button[type="submit"]', form);
+    // Si la persona vuelve con el botón Atrás, el formulario queda listo para enviar otra vez.
+    window.addEventListener("pageshow", function (e) {
+      if (!e.persisted) return;
+      if (enviar) enviar.disabled = false;
+      status.textContent = "";
+    });
 
     form.addEventListener("submit", function (e) {
       var ok = true, primero = null;
@@ -231,6 +243,7 @@
       }
       status.className = "form-status";
       status.textContent = "Enviando…";
+      if (enviar) enviar.disabled = true; // evita el doble envío; el envío en curso sigue
       track("generate_lead", { form: "contacto" });
     });
   }
