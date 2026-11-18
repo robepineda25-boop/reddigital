@@ -217,3 +217,13 @@ input[aria-invalid="true"],textarea[aria-invalid="true"]{border-color:var(--erro
 .reveal.visible{opacity:1;transform:none}
 }
 .calc-results .value{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Página de la Agenda del consultorio y su tarjeta en Servicios */
+.card .card-link{font-weight:700;color:var(--teal)}
+.agenda-intro .eyebrow{color:var(--teal-claro)}
+.agenda-intro h1{margin:8px 0 12px}
+.agenda-intro .hero-sub{max-width:60ch;margin-bottom:20px}
+.agenda-precio{max-width:900px}
+.agenda-monto{font-size:clamp(24px,3.4vw,32px);font-weight:800;margin:0 0 8px}
+.agenda-pasos{padding-left:22px;margin:16px 0 24px}
+.agenda-pasos li{margin-bottom:8px}
