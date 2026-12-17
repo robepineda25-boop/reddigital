@@ -3,7 +3,7 @@
    Los recordatorios se envían desde el WhatsApp del consultorio con un toque (enlace wa.me). */
 'use strict';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const CLAVE = 'agenda-consultorio-v1';
 const CLAVE_PRUEBA = 'agenda-prueba-v1';     // sessionStorage: se borra al cerrar la pestaña
 const CLAVE_LICENCIA = 'agenda-licencia-v1'; // aparte de los datos: "Borrar todo" no la quita
@@ -17,6 +17,10 @@ const PRECIOS = 'L 990 de activación + L 290 al mes';
 const LLAVE_PUBLICA = {"kty":"EC","crv":"P-256","x":"9lgx9qXnUXKh9bMvwGzpCQbGlG5PhfyGimJ4qewDNlM","y":"oGYlf3B-my8G44IUiAQIe3ZxioFKSZDaJWAo9DkwgD8"};
 const DIAS_RESPALDO = 7;
 const MIN_BLOQUEO = 2;
+const CLAVE_INTENTOS = 'agenda-pin-intentos-v1'; // intentos fallidos del PIN: sobreviven a recargar la página
+const PIN_ITER = 310000;                         // PBKDF2-SHA256 (OWASP 2023). Hace lento probar PIN uno por uno.
+// Límites del respaldo: muy por encima de lo que usa un consultorio, para que un archivo enorme o dañado no congele la app.
+const LIM = { bytes: 5 * 1024 * 1024, pacientes: 20000, citas: 100000 };
 const ESTADOS = { pendiente: 'Pendiente', confirmada: 'Confirmada', atendida: 'Atendida', ausente: 'No llegó', cancelada: 'Cancelada' };
 const PLANTILLA_RECORDATORIO = 'Buenas, {paciente}. Le escribimos de {consultorio} para recordarle su cita {cuando} a las {hora}. Por favor confírmenos respondiendo SÍ, o avísenos si necesita cambiarla.';
 const PLANTILLA_CONTROL = 'Buenas, {paciente}. Le escribimos de {consultorio}: ya le corresponde su control con {medico}. ¿Le agendamos una cita? Responda a este mensaje y le damos los horarios disponibles.';
@@ -28,28 +32,71 @@ function vacio() {
     config: {
       consultorio: '', medico: '', direccion: '', precio: '', duracion: 30,
       plantillaRecordatorio: PLANTILLA_RECORDATORIO, plantillaControl: PLANTILLA_CONTROL,
-      pinHash: '', pinSalt: '', ultimoRespaldo: ''
+      pinHash: '', pinSalt: '', pinIter: 0, ultimoRespaldo: ''
     },
     pacientes: [],
     citas: []
   };
 }
+const esObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 function valido(d) {
-  return !!d && typeof d === 'object' && d.config && typeof d.config === 'object' &&
-    Array.isArray(d.pacientes) && Array.isArray(d.citas);
+  return esObj(d) && esObj(d.config) && Array.isArray(d.pacientes) && Array.isArray(d.citas);
 }
-function normalizar(d) {
-  const v = vacio();
-  d.config = Object.assign(v.config, d.config);
-  d.pacientes = d.pacientes.filter(p => p && p.id && typeof p.nombre === 'string');
-  d.citas = d.citas.filter(c => c && c.id && /^\d{4}-\d{2}-\d{2}$/.test(c.fecha) && /^\d{2}:\d{2}$/.test(c.hora));
-  d.citas.forEach(c => { if (!ESTADOS[c.estado]) c.estado = 'pendiente'; });
-  return d;
+/* Limpieza estricta: arma un objeto NUEVO campo por campo (nunca copia el objeto recibido),
+   revisa tipos, fechas reales, largos y que cada cita sea de un paciente que existe.
+   Lo que no pasa se descarta. Así un respaldo dañado no puede trabar la app. */
+const tx = (v, max) => typeof v === 'string' ? v.slice(0, max) : (typeof v === 'number' && isFinite(v) ? String(v).slice(0, max) : '');
+const fechaOk = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && iso(deIso(v)) === v;
+const horaOk = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const instanteOk = v => typeof v === 'string' && v.length <= 40 && !isNaN(Date.parse(v)) ? v : '';
+const idOk = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v);
+const tiene = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+function limpiar(d, conPin) {
+  if (!valido(d)) return null;
+  const out = vacio(), cfg = out.config, c = d.config;
+  let descartados = 0;
+  cfg.consultorio = tx(c.consultorio, 60);
+  cfg.medico = tx(c.medico, 60);
+  cfg.direccion = tx(c.direccion, 120);
+  cfg.precio = tx(c.precio, 12).replace(/[^\d.]/g, '');
+  const dur = Number(c.duracion);
+  cfg.duracion = isFinite(dur) && dur > 0 ? Math.min(240, Math.max(5, Math.round(dur))) : 30;
+  cfg.plantillaRecordatorio = tx(c.plantillaRecordatorio, 600).trim() || PLANTILLA_RECORDATORIO;
+  cfg.plantillaControl = tx(c.plantillaControl, 600).trim() || PLANTILLA_CONTROL;
+  cfg.ultimoRespaldo = instanteOk(c.ultimoRespaldo);
+  if (conPin && typeof c.pinHash === 'string' && /^[0-9a-f]{64}$/.test(c.pinHash) && typeof c.pinSalt === 'string' && /^[0-9a-f]{32}$/.test(c.pinSalt)) {
+    const it = Number(c.pinIter) || 0;
+    if (it === 0 || (Number.isInteger(it) && it >= 100000 && it <= 5000000)) { cfg.pinHash = c.pinHash; cfg.pinSalt = c.pinSalt; cfg.pinIter = it; }
+  }
+  const ids = new Set();
+  for (const p of d.pacientes.slice(0, LIM.pacientes)) {
+    const nombre = esObj(p) ? tx(p.nombre, 80).trim().replace(/\s+/g, ' ') : '';
+    if (!esObj(p) || !idOk(p.id) || ids.has(p.id) || !nombre) { descartados++; continue; }
+    ids.add(p.id);
+    out.pacientes.push({
+      id: p.id, creado: instanteOk(p.creado), nombre, telefono: tx(p.telefono, 20),
+      proximoControl: fechaOk(p.proximoControl) ? p.proximoControl : '',
+      controlInvitado: fechaOk(p.controlInvitado) ? p.controlInvitado : '',
+      notas: tx(p.notas, 500)
+    });
+  }
+  const idsCita = new Set();
+  for (const x of d.citas.slice(0, LIM.citas)) {
+    if (!esObj(x) || !idOk(x.id) || idsCita.has(x.id) || !ids.has(x.pacienteId) || !fechaOk(x.fecha) || !horaOk(x.hora)) { descartados++; continue; }
+    idsCita.add(x.id);
+    out.citas.push({
+      id: x.id, creada: instanteOk(x.creada), pacienteId: x.pacienteId, fecha: x.fecha, hora: x.hora,
+      motivo: tx(x.motivo, 60), estado: typeof x.estado === 'string' && tiene(ESTADOS, x.estado) ? x.estado : 'pendiente',
+      recordada: x.recordada === true, recordadaEn: instanteOk(x.recordadaEn)
+    });
+  }
+  descartados += Math.max(0, d.pacientes.length - LIM.pacientes) + Math.max(0, d.citas.length - LIM.citas);
+  return { datos: out, descartados };
 }
 function cargar() {
   try {
     const t = localStorage.getItem(CLAVE);
-    if (t) { const d = JSON.parse(t); if (valido(d)) return normalizar(d); }
+    if (t) { const r = limpiar(JSON.parse(t), true); if (r) return r.datos; }
   } catch (e) { /* almacenamiento bloqueado o dañado */ }
   return vacio();
 }
@@ -60,7 +107,7 @@ function guardar() {
   catch (e) { aviso('No se pudo guardar. Libere espacio en el teléfono y haga un respaldo.'); return false; }
 }
 function cargarPrueba() {
-  try { const t = sessionStorage.getItem(CLAVE_PRUEBA); if (t) { const d = JSON.parse(t); if (valido(d)) return normalizar(d); } } catch (e) { /* nada */ }
+  try { const t = sessionStorage.getItem(CLAVE_PRUEBA); if (t) { const r = limpiar(JSON.parse(t), false); if (r) return r.datos; } } catch (e) { /* nada */ }
   return datosEjemplo();
 }
 
@@ -68,7 +115,7 @@ function cargarPrueba() {
    Código = datos en base64url + "." + firma ECDSA P-256 de Red Digital.
    Datos: { c: consultorio, v: "AAAA-MM-DD" pagado hasta, i: id del cliente }.
    Sin servidor: quien adelante el reloj del teléfono puede saltarse el vencimiento; es un riesgo aceptado. */
-let modo = 'prueba', licencia = null;
+let modo = 'prueba', licencia = null, bloqueado = false;
 const b64u = {
   a: buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
   d: s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0))
@@ -81,7 +128,7 @@ async function verificarCodigo(texto) {
     const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, b64u.d(m[2]), new TextEncoder().encode(m[1]));
     if (!ok) return null;
     const p = JSON.parse(new TextDecoder().decode(b64u.d(m[1])));
-    if (typeof p.c !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.v)) return null;
+    if (typeof p.c !== 'string' || !fechaOk(p.v)) return null;
     return { codigo: m[1] + '.' + m[2], consultorio: p.c, vence: p.v, id: String(p.i || '') };
   } catch (e) { return null; }
 }
@@ -104,6 +151,7 @@ async function aplicarCodigo(texto) {
   if (veniaDePrueba) {
     try { sessionStorage.removeItem(CLAVE_PRUEBA); } catch (e) { /* nada */ }
     db = cargar(); estado.vista = 'hoy';
+    if (db.config.pinHash) bloquear();
   }
   render();
   if (veniaDePrueba && !db.config.consultorio && !db.pacientes.length) bienvenida();
@@ -254,6 +302,7 @@ function botonWa(texto, tel, mensaje, alTocar) {
 const modal = document.getElementById('modal');
 let alCerrarModal = null;
 function abrirModal(titulo, cuerpo, acciones) {
+  if (bloqueado) return;
   document.getElementById('modal-titulo').textContent = titulo;
   const util = x => x != null && x !== false;
   const c = document.getElementById('modal-cuerpo'); c.textContent = ''; c.append(...[].concat(cuerpo).filter(util));
@@ -277,6 +326,7 @@ function confirmar(titulo, texto, siTexto, siFn, peligro) {
 const estado = { vista: 'hoy', dia: hoy(), busqueda: '' };
 const VISTAS = { hoy: vistaHoy, agenda: vistaAgenda, pacientes: vistaPacientes, mas: vistaMas };
 function render() {
+  if (bloqueado) return; // con el PIN puesto no se pinta nada detrás de la pantalla de bloqueo
   document.getElementById('nombre-consultorio').textContent = db.config.consultorio || 'Agenda del consultorio';
   document.getElementById('nombre-medico').textContent = db.config.medico || '';
   document.title = db.config.consultorio ? db.config.consultorio + ' · Agenda' : 'Agenda del consultorio';
@@ -575,7 +625,7 @@ function vistaMas() {
     Object.assign(cfg, { consultorio: consultorio.value.trim(), medico: medico.value.trim(), direccion: direccion.value.trim(), precio: precio.value.trim(), duracion: Math.min(240, Math.max(5, Number(duracion.value) || 30)), plantillaRecordatorio: pr.value.trim(), plantillaControl: pc.value.trim() });
     guardar(); render(); aviso('Datos guardados');
   };
-  const archivo = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: e => importar(e.target.files[0]) });
+  const archivo = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; importar(f); } });
   return [
     h('h1', { class: 'titulo', text: 'Más' }),
     h('p', { class: 'sub', text: 'Datos del consultorio, mensajes, PIN y respaldo' }),
@@ -605,19 +655,20 @@ function vistaMas() {
       h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'btn chico' + (modo === 'activa' ? '' : ' primario'), onclick: renovar }, 'Renovar o pegar código nuevo')))]),
     modo === 'prueba' ? null : seccion('Seguridad', '', [h('div', { class: 'tarjeta' },
       h('p', { text: cfg.pinHash ? 'La app pide PIN al abrirla.' : 'La app no tiene PIN. Cualquiera con su teléfono desbloqueado puede verla.' }),
+      h('p', { class: 'detalle', text: 'El PIN evita que otros vean la agenda si deja el teléfono abierto. No cifra los datos: active también el bloqueo de pantalla de su teléfono. Use un PIN distinto al del teléfono y al del banco.' }),
       h('div', { class: 'acciones' },
         h('button', { type: 'button', class: 'btn chico primario', onclick: formPin }, cfg.pinHash ? 'Cambiar PIN' : 'Poner PIN'),
-        cfg.pinHash ? h('button', { type: 'button', class: 'btn chico', onclick: () => confirmar('¿Quitar el PIN?', 'La app abrirá sin pedir PIN.', 'Quitar', () => { cfg.pinHash = ''; cfg.pinSalt = ''; guardar(); render(); aviso('PIN quitado'); }) }, 'Quitar PIN') : null))]),
+        cfg.pinHash ? h('button', { type: 'button', class: 'btn chico', onclick: () => confirmar('¿Quitar el PIN?', 'La app abrirá sin pedir PIN.', 'Quitar', () => { cfg.pinHash = ''; cfg.pinSalt = ''; cfg.pinIter = 0; guardarIntentos({ fallos: 0, hasta: 0 }); guardar(); render(); aviso('PIN quitado'); }) }, 'Quitar PIN') : null))]),
     modo === 'prueba' ? null : seccion('Respaldo', '', [h('div', { class: 'tarjeta' },
       h('p', { text: cfg.ultimoRespaldo ? 'Último respaldo: ' + fechaCorta(iso(new Date(cfg.ultimoRespaldo))) + '.' : 'Todavía no hay respaldo.' }),
-      h('p', { class: 'detalle', text: 'Guarde el archivo en su correo o en Drive. Con él recupera la agenda en otro teléfono.' }),
+      h('p', { class: 'detalle', text: 'Guarde el archivo en su correo o en Drive. Con él recupera la agenda en otro teléfono. El archivo lleva los nombres y teléfonos de sus pacientes: no lo comparta con nadie. No incluye el PIN.' }),
       h('div', { class: 'acciones' },
         h('button', { type: 'button', class: 'btn chico primario', onclick: exportar }, 'Guardar respaldo'),
         h('button', { type: 'button', class: 'btn chico', onclick: () => archivo.click() }, 'Recuperar respaldo'), archivo))]),
     modo === 'prueba' ? null : seccion('Datos', '', [h('div', { class: 'tarjeta' },
       h('p', { class: 'detalle', text: 'Sus pacientes y citas se guardan solo en este teléfono. Red Digital no los recibe ni los ve.' }),
       h('div', { class: 'acciones' },
-        h('button', { type: 'button', class: 'btn chico peligro', onclick: () => confirmar('¿Borrar todo?', 'Se borran pacientes, citas y ajustes de este teléfono. Guarde un respaldo antes si lo necesita. No se puede deshacer.', 'Borrar todo', () => { db = vacio(); guardar(); estado.vista = 'hoy'; render(); bienvenida(); }, true) }, 'Borrar todo')))]),
+        h('button', { type: 'button', class: 'btn chico peligro', onclick: () => confirmar('¿Borrar todo?', 'Se borran pacientes, citas y ajustes de este teléfono. Guarde un respaldo antes si lo necesita. No se puede deshacer.', 'Borrar todo', () => { db = vacio(); guardarIntentos({ fallos: 0, hasta: 0 }); guardar(); estado.vista = 'hoy'; render(); bienvenida(); }, true) }, 'Borrar todo')))]),
     h('p', { class: 'nota', text: 'Agenda del consultorio ' + VERSION + ' · Red Digital Honduras' })
   ];
 }
@@ -626,6 +677,8 @@ function vistaMas() {
 function exportar() {
   db.config.ultimoRespaldo = new Date().toISOString();
   const copia = JSON.parse(JSON.stringify(db));
+  // El PIN no viaja en el respaldo: el archivo va a correo o Drive, y el PIN puede ser el mismo del teléfono o del banco.
+  delete copia.config.pinHash; delete copia.config.pinSalt; delete copia.config.pinIter;
   const blob = new Blob([JSON.stringify({ app: 'agenda-consultorio', version: VERSION, guardado: db.config.ultimoRespaldo, datos: copia }, null, 1)], { type: 'application/json' });
   const nombre = 'respaldo-agenda-' + hoy() + '.json';
   const archivo = new File([blob], nombre, { type: 'application/json' });
@@ -641,56 +694,120 @@ function exportar() {
 }
 function importar(f) {
   if (!f) return;
+  // Se rechaza antes de leerlo: un archivo enorme podría congelar el teléfono.
+  if (f.size > LIM.bytes) { aviso('Ese archivo es demasiado grande para ser un respaldo de la agenda. Su agenda no cambió.'); return; }
   const r = new FileReader();
+  r.onerror = () => aviso('No se pudo leer el archivo. Su agenda no cambió.');
   r.onload = () => {
-    let d;
-    try { const j = JSON.parse(r.result); d = j && j.datos ? j.datos : j; } catch (e) { aviso('Ese archivo no es un respaldo válido.'); return; }
-    if (!valido(d)) { aviso('Ese archivo no es un respaldo de la agenda.'); return; }
-    confirmar('¿Recuperar este respaldo?', 'Tiene ' + d.pacientes.length + ' pacientes y ' + d.citas.length + ' citas. Reemplaza todo lo que hay ahora en este teléfono.', 'Recuperar', () => {
-      db = normalizar(d); guardar(); estado.vista = 'hoy'; render(); aviso('Respaldo recuperado');
+    let res = null;
+    try {
+      const j = JSON.parse(r.result);
+      const d = esObj(j) && esObj(j.datos) ? j.datos : j;
+      if (valido(d) && d.pacientes.length <= LIM.pacientes && d.citas.length <= LIM.citas) res = limpiar(d, false);
+    } catch (e) { res = null; }
+    if (!res) { aviso('Ese archivo no es un respaldo de la agenda. Su agenda no cambió.'); return; }
+    const n = res.datos;
+    const texto = 'Tiene ' + n.pacientes.length + ' pacientes y ' + n.citas.length + ' citas.' +
+      (res.descartados ? ' ' + res.descartados + ' registros dañados se dejarán fuera.' : '') +
+      ' Reemplaza todo lo que hay ahora en este teléfono.';
+    confirmar('¿Recuperar este respaldo?', texto, 'Recuperar', () => {
+      // El respaldo no trae PIN: se conserva el PIN que ya tenga este teléfono.
+      const c = db.config;
+      Object.assign(n.config, { pinHash: c.pinHash, pinSalt: c.pinSalt, pinIter: c.pinIter });
+      db = n; guardar(); estado.vista = 'hoy'; render();
+      aviso(db.config.pinHash ? 'Respaldo recuperado' : 'Respaldo recuperado. Ponga un PIN en Más.');
     });
   };
   r.readAsText(f);
 }
 
 /* ---------- PIN ---------- */
-async function hashPin(pin, salt) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pin));
-  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+/* El PIN es una pantalla de bloqueo, no cifra los datos.
+   Desde 0.2.2 se guarda con PBKDF2 (lento a propósito). Los PIN de 0.2.1 (SHA-256, pinIter = 0)
+   se siguen aceptando y se pasan a PBKDF2 la primera vez que se escriben bien. */
+const hex = buf => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+async function hashPin(pin, salt, iter) {
+  const enc = new TextEncoder();
+  if (!iter) return hex(await crypto.subtle.digest('SHA-256', enc.encode(salt + ':' + pin)));
+  const k = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: iter }, k, 256));
 }
+async function fijarPin(pin) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const hash = await hashPin(pin, salt, PIN_ITER);
+  Object.assign(db.config, { pinSalt: salt, pinHash: hash, pinIter: PIN_ITER });
+}
+// Intentos fallidos guardados en el teléfono: recargar la página no los reinicia.
+// Cada 5 errores, una espera que se duplica: 30 s, 1 min, 2 min… hasta 15 min.
+const ESPERA_MAX = 15 * 60000;
+function leerIntentos() {
+  try {
+    const t = JSON.parse(localStorage.getItem(CLAVE_INTENTOS) || '{}');
+    const fallos = Number.isInteger(t.fallos) && t.fallos > 0 ? t.fallos : 0;
+    // Tope por si el reloj del teléfono se atrasó: nunca más de 15 min desde ahora.
+    const hasta = Number.isFinite(t.hasta) ? Math.min(t.hasta, Date.now() + ESPERA_MAX) : 0;
+    return { fallos, hasta };
+  } catch (e) { return { fallos: 0, hasta: 0 }; }
+}
+function guardarIntentos(t) { try { localStorage.setItem(CLAVE_INTENTOS, JSON.stringify(t)); } catch (e) { /* sin almacenamiento */ } }
+const tiempoTexto = ms => { const s = Math.ceil(ms / 1000); return s < 90 ? s + ' segundos' : Math.ceil(s / 60) + ' minutos'; };
 function formPin() {
   const a = h('input', { type: 'password', inputmode: 'numeric', maxlength: '6', autocomplete: 'new-password' });
   const b = h('input', { type: 'password', inputmode: 'numeric', maxlength: '6', autocomplete: 'new-password' });
   const err = h('p', { class: 'error', role: 'alert' });
   abrirModal('PIN de la app', [campo('PIN nuevo (4 a 6 números)', a), campo('Repita el PIN', b), err,
-    h('p', { class: 'detalle', text: 'Si olvida el PIN, solo se recupera la agenda con un respaldo.' })], [
+    h('p', { class: 'detalle', text: 'Use un PIN distinto al de su teléfono y al del banco. El PIN tapa la agenda; no cifra los datos. Si lo olvida, solo se recupera la agenda con un respaldo.' })], [
     h('button', { type: 'button', class: 'btn', onclick: cerrarModal }, 'Cancelar'),
-    h('button', { type: 'button', class: 'btn primario', onclick: async () => {
+    h('button', { type: 'button', class: 'btn primario', onclick: async ev => {
       if (!/^\d{4,6}$/.test(a.value)) { err.textContent = 'Use de 4 a 6 números.'; return; }
       if (a.value !== b.value) { err.textContent = 'Los dos PIN no coinciden.'; return; }
-      const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
-      db.config.pinSalt = salt; db.config.pinHash = await hashPin(a.value, salt);
+      const btn = ev.currentTarget; btn.disabled = true;
+      try { await fijarPin(a.value); } catch (e) { btn.disabled = false; err.textContent = 'Este navegador no pudo guardar el PIN.'; return; }
+      guardarIntentos({ fallos: 0, hasta: 0 });
       guardar(); cerrarModal(); render(); aviso('PIN guardado');
     } }, 'Guardar PIN')]);
 }
 const bloqueo = document.getElementById('bloqueo');
-let intentos = 0, esperaHasta = 0, ocultoDesde = 0;
+let ocultoDesde = 0, revisando = false;
+// Mientras está bloqueada, el resto de la página queda vacío e inerte (ni el teclado ni el lector de pantalla llegan a él).
+function fondoInerte(si) { document.querySelectorAll('header.barra, #vista, nav.tabs').forEach(x => { x.inert = si; }); }
 function bloquear() {
   if (!db.config.pinHash) return;
   if (modal.open) modal.close();
+  bloqueado = true;
+  document.getElementById('vista').textContent = '';
+  fondoInerte(true);
   bloqueo.hidden = false;
   document.getElementById('bloqueo-pin').value = '';
   document.getElementById('bloqueo-error').textContent = '';
   setTimeout(() => document.getElementById('bloqueo-pin').focus(), 50);
 }
+function desbloquear() { bloqueado = false; bloqueo.hidden = true; fondoInerte(false); render(); }
 document.getElementById('bloqueo-form').addEventListener('submit', async e => {
   e.preventDefault();
+  if (revisando) return;
   const inp = document.getElementById('bloqueo-pin'), er = document.getElementById('bloqueo-error');
-  if (Date.now() < esperaHasta) { er.textContent = 'Espere ' + Math.ceil((esperaHasta - Date.now()) / 1000) + ' segundos.'; return; }
-  if (await hashPin(inp.value, db.config.pinSalt) === db.config.pinHash) { intentos = 0; bloqueo.hidden = true; inp.value = ''; return; }
-  intentos++; inp.value = '';
-  if (intentos >= 5) { esperaHasta = Date.now() + 30000; intentos = 0; er.textContent = 'Demasiados intentos. Espere 30 segundos.'; }
-  else er.textContent = 'PIN incorrecto.';
+  const btn = e.target.querySelector('button[type=submit]');
+  const t = leerIntentos();
+  if (Date.now() < t.hasta) { er.textContent = 'Espere ' + tiempoTexto(t.hasta - Date.now()) + '.'; inp.value = ''; return; }
+  const pin = inp.value; inp.value = '';
+  const cfg = db.config;
+  revisando = true; btn.disabled = true; er.textContent = 'Revisando…';
+  let ok = false;
+  try { ok = await hashPin(pin, cfg.pinSalt, cfg.pinIter) === cfg.pinHash; } catch (err) { ok = false; }
+  revisando = false; btn.disabled = false; er.textContent = '';
+  if (ok) {
+    guardarIntentos({ fallos: 0, hasta: 0 });
+    if (!cfg.pinIter) { try { await fijarPin(pin); guardar(); } catch (err) { /* queda el PIN viejo */ } }
+    desbloquear(); return;
+  }
+  t.fallos++;
+  if (t.fallos % 5 === 0) {
+    const ms = Math.min(ESPERA_MAX, 30000 * 2 ** (t.fallos / 5 - 1));
+    t.hasta = Date.now() + ms;
+    er.textContent = 'Demasiados intentos. Espere ' + tiempoTexto(ms) + '.';
+  } else er.textContent = 'PIN incorrecto.';
+  guardarIntentos(t);
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) ocultoDesde = Date.now();
@@ -739,11 +856,11 @@ async function iniciar() {
   licencia = await verificarCodigo(leerLicencia());
   modo = calcularModo();
   db = modo === 'prueba' ? cargarPrueba() : cargar();
+  if (modo !== 'prueba' && db.config.pinHash) bloquear(); // antes de pintar: la agenda no llega a la página sin el PIN
   render();
   if (m) { const e = await aplicarCodigo(m[1]); if (e) aviso(e); }
-  if (modo === 'prueba') return;
-  if (db.config.pinHash) bloquear();
-  else if (!db.config.consultorio && !db.pacientes.length) bienvenida();
+  if (modo === 'prueba' || bloqueado) return;
+  if (!db.config.consultorio && !db.pacientes.length) bienvenida();
 }
 iniciar();
 // Si el enlace de activación se abre con la app ya cargada, solo cambia el "#".

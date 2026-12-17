@@ -1,5 +1,5 @@
 // Funciona sin internet: guarda la app en el teléfono. Cambiar VERSION en cada publicación.
-const VERSION = 'agenda-0.2.1';
+const VERSION = 'agenda-0.2.2';
 const ARCHIVOS = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'iconos/icono.svg', 'iconos/icono-192.png', 'iconos/icono-512.png', 'iconos/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
