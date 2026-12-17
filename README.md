@@ -29,7 +29,7 @@ reddigital-web/
 
 ## Cómo está publicado
 
-Dirección del sitio: **https://reddigitalhn.netlify.app** (gratis, con HTTPS incluido). Publicado desde el 2026-11-01.
+Dirección del sitio: **https://www.reddigitalhn.com** (`reddigitalhn.com` y la dirección gratuita `reddigitalhn.netlify.app` mandan ahí). Publicado desde el 2026-11-01.
 
 | Qué | Valor |
 |---|---|
@@ -41,16 +41,23 @@ Dirección del sitio: **https://reddigitalhn.netlify.app** (gratis, con HTTPS in
 | Formulario | Netlify Forms, formulario `contacto`, con notificación por correo |
 | Google Analytics 4 | ID en `assets/js/config.js` |
 
-Cada `git push` a `main` vuelve a publicar el sitio en uno o dos minutos.
+Cada `git push` a `main` vuelve a publicar el sitio en uno o dos minutos. Cada publicación gasta 15 de los 300 créditos mensuales del plan gratis: junte varios cambios en un solo push.
+
+### Agenda del consultorio
+
+Está en la carpeta `agenda-app` y se publica en **Cloudflare Pages** (proyecto `agenda-reddigitalhn`), con dirección **https://agenda.reddigitalhn.com**. Va separada para que los datos guardados en el teléfono del consultorio no compartan dirección con el sitio ni con programas de terceros.
+
+No se publica con `git push`: se sube a mano un zip con el contenido de `agenda-app` (**Workers & Pages → agenda-reddigitalhn → Create deployment**). Las cabeceras de seguridad están en `agenda-app/_headers`. En cada versión, suba `VERSION` en `sw.js` y `app.js`.
 
 ### Si hay que volver a conectarlo en Netlify
 
 1. app.netlify.com → **Add new project → Import an existing project → GitHub** → elija `reddigital`.
-2. *Branch* `main` · *Base directory* `reddigital-web` · *Build command* vacío → **Deploy**. Si el nombre `reddigitalhn` ya no está disponible, cambie la dirección en los `.html`, `sitemap.xml` y `robots.txt` (busque `reddigitalhn.netlify.app`).
+2. *Branch* `main` · *Base directory* `reddigital-web` · *Build command* vacío → **Deploy**. Si el nombre `reddigitalhn` ya no está disponible, cambie la dirección en los `.html`, `sitemap.xml` y `robots.txt` (busque `www.reddigitalhn.com`).
 3. **Forms → Enable form detection**, luego **Deploys → Trigger deploy → Deploy project**. Después **Forms → Form notifications → Add notification → Email** con su correo.
 
-### Cuando compre un dominio
-Netlify → **Domain management → Add a domain**, apunte el DNS como le indique Netlify y reemplace `https://reddigitalhn.netlify.app` por el dominio nuevo en los `.html`, `sitemap.xml` y `robots.txt`.
+### Dominio
+
+`reddigitalhn.com` está registrado en Squarespace y el DNS se administra ahí: registro A de `@` a `75.2.60.5`, CNAME de `www` al proyecto del sitio y CNAME de `agenda` a `agenda-reddigitalhn.pages.dev`. El correo usa registros aparte (MX, SPF y DKIM de Google): no los toque.
 
 ## Pendientes
 

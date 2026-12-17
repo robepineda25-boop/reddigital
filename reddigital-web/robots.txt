@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /gracias.html
 
-Sitemap: https://reddigitalhn.netlify.app/sitemap.xml
+Sitemap: https://www.reddigitalhn.com/sitemap.xml

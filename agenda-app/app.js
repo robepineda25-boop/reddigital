@@ -3,7 +3,7 @@
    Los recordatorios se envían desde el WhatsApp del consultorio con un toque (enlace wa.me). */
 'use strict';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const CLAVE = 'agenda-consultorio-v1';
 const CLAVE_PRUEBA = 'agenda-prueba-v1';     // sessionStorage: se borra al cerrar la pestaña
 const CLAVE_LICENCIA = 'agenda-licencia-v1'; // aparte de los datos: "Borrar todo" no la quita

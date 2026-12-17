@@ -3,8 +3,20 @@
 [build]
   publish = "."
 
-# HTTPS: Netlify lo fuerza solo en la dirección gratuita https://reddigitalhn.netlify.app
-# Cuando compre un dominio, agregue aquí la redirección de www al dominio principal.
+# Dirección principal: https://www.reddigitalhn.com (Netlify manda reddigitalhn.com a www por su cuenta).
+# La Agenda vive en su propio proyecto y dirección. Esta regla va primero.
+[[redirects]]
+  from = "/app/agenda/*"
+  to = "https://agenda.reddigitalhn.com/:splat"
+  status = 301
+  force = true
+
+# La dirección gratuita manda al dominio propio.
+[[redirects]]
+  from = "https://reddigitalhn.netlify.app/*"
+  to = "https://www.reddigitalhn.com/:splat"
+  status = 301
+  force = true
 
 # Cabeceras de seguridad para todo el sitio
 [[headers]]
